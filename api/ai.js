@@ -8,25 +8,32 @@ const MODELS = {
   default: process.env.GROQ_MODEL_DEFAULT || 'openai/gpt-oss-120b',
 };
 
-function parseJson(t) {
-  t = String(t).replace(/```json|```/g, '').trim();
+function parseJson(value) {
+  const text = String(value || '')
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
 
   try {
-    return JSON.parse(t);
+    return JSON.parse(text);
   } catch {}
 
-  const a = t.indexOf('{');
-  const z = t.lastIndexOf('}');
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
 
-  if (a >= 0 && z > a) {
-    return JSON.parse(t.slice(a, z + 1));
+  if (start !== -1 && end > start) {
+    const parsed = JSON.parse(text.slice(start, end + 1));
+
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed;
+    }
   }
 
-  throw new Error('resposta da IA não era JSON');
+  throw new Error('A IA retornou um JSON inválido.');
 }
 
 module.exports = async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'método inválido' });
@@ -42,13 +49,13 @@ module.exports = async (req, res) => {
     });
   }
 
-  if (!(await limit(req, 'ai', 20, 60))) {
-    return res.status(429).json({
-      error: 'muitas requisições, aguarde um pouco'
-    });
-  }
-
   try {
+    if (!(await limit(req, 'ai', 20, 60))) {
+      return res.status(429).json({
+        error: 'muitas requisições, aguarde um pouco'
+      });
+    }
+
     const b = typeof req.body === 'string'
       ? JSON.parse(req.body || '{}')
       : (req.body || {});
@@ -57,24 +64,37 @@ module.exports = async (req, res) => {
       ? [{ role: 'user', content: b.input }]
       : b.input;
 
-    if (!Array.isArray(msgs) || !msgs.length) {
+    if (!Array.isArray(msgs) || !msgs.length || msgs.length > 30) {
       return res.status(400).json({ error: 'entrada inválida' });
     }
 
-    msgs = msgs.map(m => ({
-      role: ['system', 'assistant'].includes(m.role)
-        ? m.role
-        : 'user',
-      content: String(m.content || '')
-    }));
+    msgs = msgs.map((message) => {
+      if (!message || typeof message !== 'object') {
+        throw new Error('Mensagem inválida.');
+      }
 
-    if (msgs.reduce((n, m) => n + m.content.length, 0) > 8000) {
-      return res.status(413).json({ error: 'texto grande demais' });
+      const role = ['system', 'assistant'].includes(message.role)
+        ? message.role
+        : 'user';
+
+      return {
+        role,
+        content: String(message.content || '')
+      };
+    });
+
+    const totalLength = msgs.reduce(
+      (total, message) => total + message.content.length,
+      0
+    );
+
+    if (!totalLength || totalLength > 8000) {
+      return res.status(413).json({ error: 'texto inválido ou grande demais' });
     }
 
     if (b.json) {
       const instruction =
-        'Responda SOMENTE com um objeto JSON válido, sem texto antes ou depois e sem blocos de código.';
+        'Responda somente com um objeto JSON válido, sem texto antes ou depois.';
 
       const systemIndex = msgs.findIndex(m => m.role === 'system');
 
@@ -98,7 +118,7 @@ module.exports = async (req, res) => {
       body.response_format = { type: 'json_object' };
     }
 
-    const r = await fetch(API, {
+    const response = await fetch(API, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
@@ -107,25 +127,38 @@ module.exports = async (req, res) => {
       body: JSON.stringify(body)
     });
 
-    const j = await r.json();
+    const result = await response.json().catch(() => ({}));
 
-    if (!r.ok) {
+    if (!response.ok) {
+      console.error('[GROQ ERROR]', response.status, result);
+
       return res.status(502).json({
-        error: j.error?.message || 'erro na API da Groq'
+        error: result.error?.message || `Erro na Groq: HTTP ${response.status}`
       });
     }
 
-    const text = j.choices?.[0]?.message?.content || '';
+    const output = result.choices?.[0]?.message?.content;
 
-    return res.json(
-      b.json
-        ? { json: parseJson(text), text }
-        : { text }
-    );
+    if (typeof output !== 'string' || !output.trim()) {
+      throw new Error('A Groq retornou uma resposta vazia.');
+    }
 
-  } catch (e) {
+    if (b.json) {
+      return res.status(200).json({
+        json: parseJson(output),
+        text: output
+      });
+    }
+
+    return res.status(200).json({
+      text: output
+    });
+
+  } catch (error) {
+    console.error('[API AI ERROR]', error);
+
     return res.status(500).json({
-      error: String(e.message || e).slice(0, 200)
+      error: String(error.message || 'Erro interno na IA').slice(0, 200)
     });
   }
 };
