@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090b12">
+<title>Técnicas Inatas — Jujutsu Kaisen</title>
+<style>
+:root{color-scheme:dark;--bg:#090b12;--panel:#111522;--line:#252b3b;--muted:#929bb0;--text:#f4f5fb;--accent:#b8a1ff;--danger:#ff7185}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -20%,#282044 0,transparent 55%),var(--bg);color:var(--text);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center;padding:28px 16px}
+main{width:min(100%,650px)}.eyebrow{text-transform:uppercase;letter-spacing:.22em;color:var(--accent);font-size:11px;font-weight:800;text-align:center}.heading{text-align:center;margin:8px 0 26px;font-size:clamp(27px,6vw,42px);letter-spacing:-.04em}.sub{text-align:center;color:var(--muted);margin:-16px 0 28px}
+.panel{background:linear-gradient(145deg,#151a2a,#0f1320);border:1px solid var(--line);border-radius:20px;padding:clamp(18px,4vw,28px);box-shadow:0 24px 80px #0006}
+label{display:block;font-size:13px;font-weight:700;margin-bottom:8px}input{width:100%;border:1px solid #30384b;background:#0b0f19;color:white;border-radius:11px;padding:13px 14px;font:inherit;outline:none}input:focus{border-color:var(--accent);box-shadow:0 0 0 3px #b8a1ff20}
+.list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:20px 0}.tech{display:flex;align-items:center;gap:10px;text-align:left;border:1px solid var(--line);border-radius:12px;background:#0c101b;color:var(--text);padding:13px;min-height:66px;cursor:pointer;transition:.16s}.tech:hover:not(:disabled){border-color:#8f78d6;transform:translateY(-1px)}.tech.selected{border-color:var(--accent);background:#211b36;box-shadow:inset 0 0 0 1px #b8a1ff55}.tech:disabled{opacity:.62;cursor:not-allowed}.glyph{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:#242039;color:var(--accent);font-weight:900;flex:none}.techname{font-size:13px;font-weight:750;display:block}.status{font-size:11px;color:var(--muted);display:block;margin-top:2px}.status.busy{color:#ff9aaa}.button{width:100%;border:0;border-radius:11px;background:var(--accent);color:#171126;padding:14px;font:800 14px inherit;cursor:pointer}.button:disabled{opacity:.4;cursor:not-allowed}.error{min-height:20px;color:#ff9aaa;font-size:12px;margin-top:10px;text-align:center}.foot{text-align:center;color:#717b91;font-size:11px;margin:16px 0 0}
+.soon{min-height:65vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}.soon h1{font-size:clamp(42px,10vw,76px);letter-spacing:-.06em;margin:0 0 38px}.exit{width:auto;min-width:190px;background:#222838;color:#f4f5fb;border:1px solid #394156}.hidden{display:none!important}
+@media(max-width:430px){.list{grid-template-columns:1fr}.tech{min-height:58px}}
+</style>
+</head>
+<body>
+<main>
+<section id="home">
+<div class="eyebrow">Jujutsu Kaisen · Seleção</div>
+<h1 class="heading">Escolha sua Inata</h1>
+<p class="sub">Cada técnica só pode pertencer a uma pessoa.</p>
+<div class="panel">
+<label for="player">Seu nome</label>
+<input id="player" maxlength="40" autocomplete="nickname" placeholder="Digite seu nome">
+<div class="list" id="techniques"></div>
+<button class="button" id="confirm" disabled>Confirmar inata</button>
+<div class="error" id="error" role="status" aria-live="polite"></div>
+</div>
+<p class="foot">Disponibilidade sincronizada em tempo real entre usuários.</p>
+</section>
+<section id="coming" class="soon hidden">
+<h1>Coming soon</h1>
+<button class="button exit" id="exit">Sair da inata</button>
+</section>
+</main>
+<script>
+(() => {
+ const techniques = [
+  ['limitless','Ilimitado'],['ten-shadows','Dez Sombras'],['cursed-speech','Fala Amaldiçoada'],
+  ['boogie-woogie','Boogie Woogie'],['idle-transfiguration','Transfiguração Ociosa'],
+  ['shrine','Santuário'],['blood-manipulation','Manipulação de Sangue'],
+  ['projection-sorcery','Feitiçaria de Projeção'],['disaster-flames','Chamas da Desgraça'],['star-rage','Fúria Estelar']
+ ];
+ const $ = id => document.getElementById(id);
+ const owner = (() => { let id = localStorage.getItem('jjk_inata_owner'); if (!id) { id = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)+Date.now(); localStorage.setItem('jjk_inata_owner',id); } return id; })();
+ let claims = {}, selected = '', mine = '';
+ const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ async function request(url,body) {
+  const response = await fetch(url,body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {cache:'no-store'});
+  const data = await response.json().catch(()=>({}));
+  if (!response.ok) throw new Error(data.error || 'Não foi possível conectar ao banco.');
+  return data;
+ }
+ function render() {
+  $('techniques').innerHTML = techniques.map(([id,name],i) => {
+   const claim = claims[id], busy = !!claim && claim.owner !== owner;
+   const active = selected === id && !busy;
+   const status = busy ? (claim.name ? 'Escolhida por '+esc(claim.name) : 'Ocupada') : active ? 'Selecionada' : 'Disponível';
+   return '<button class="tech '+(active?'selected':'')+'" data-id="'+id+'" '+(busy?'disabled':'')+'><span class="glyph">'+String(i+1).padStart(2,'0')+'</span><span><span class="techname">'+name+'</span><span class="status '+(busy?'busy':'')+'">'+status+'</span></span></button>';
+  }).join('');
+  $('confirm').disabled = !selected || !$('player').value.trim() || !!(claims[selected] && claims[selected].owner !== owner);
+ }
+ function showComing(id) { mine = id; $('home').classList.add('hidden'); $('coming').classList.remove('hidden'); }
+ $('techniques').addEventListener('click',e => { const button=e.target.closest('button[data-id]'); if (!button || button.disabled) return; selected=button.dataset.id; $('error').textContent=''; render(); });
+ $('player').addEventListener('input',render);
+ $('confirm').addEventListener('click',async() => {
+  const name=$('player').value.trim(); if (!name || !selected) return;
+  $('confirm').disabled=true; $('error').textContent='';
+  try {
+   const result=await request('/api/inatas',{action:'claim',technique:selected,name,owner});
+   if (!result.acquired) { await refresh(); $('error').textContent='Essa inata acabou de ser escolhida por outra pessoa.'; return; }
+   claims[selected]={name,owner}; showComing(selected);
+  } catch(err) { $('error').textContent=err.message; }
+  finally { render(); }
+ });
+ $('exit').addEventListener('click',async() => {
+  for (let step=0;step<3;step++) if (!window.confirm('Tem certeza?')) return;
+  $('exit').disabled=true;
+  try {
+   const result=await request('/api/inatas',{action:'release',technique:mine,owner});
+   if (!result.released) throw new Error('Não foi possível liberar esta inata.');
+   delete claims[mine]; mine=''; selected=''; $('player').value=''; $('coming').classList.add('hidden'); $('home').classList.remove('hidden'); await refresh();
+  } catch(err) { window.alert(err.message); }
+  finally { $('exit').disabled=false; }
+ });
+ async function refresh() {
+  try {
+   const data=await request('/api/inatas'); claims=data.claims || {};
+   const own=Object.entries(claims).find(([,claim])=>claim.owner===owner);
+   if (own && $('coming').classList.contains('hidden')) showComing(own[0]);
+   render();
+  } catch(err) { $('error').textContent=err.message; }
+ }
+ refresh(); setInterval(refresh,2000);
+})();
+</script>
+</body>
+</html>
